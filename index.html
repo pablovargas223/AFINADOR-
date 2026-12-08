@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Afinador de batería – Etapa 1</title>
+<meta name="claude:search" content="Afinador de baterías para el navegador. Usa el micrófono para medir la frecuencia dominante de cada golpe en Hz, nota y cents. Fondo oscuro, números grandes, pensado para usar en el celular. Similar a DrumTune o Tune-Bot.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#f4f4f2;--fg:#1a1a1a;--card:#fff;--mut:#6b6b66;--ac:#d9480f;--ok:#2b8a3e;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#121212;--fg:#f2f2f0;--card:#1e1e1e;--mut:#9a9a94;--ac:#ff8a4c;--ok:#69db7c}}
+:root[data-theme="dark"]{--bg:#121212;--fg:#f2f2f0;--card:#1e1e1e;--mut:#9a9a94;--ac:#ff8a4c;--ok:#69db7c}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font-family:-apple-system,system-ui,"Segoe UI",sans-serif;text-align:center;padding:24px 16px}
+h1{font-size:1.2rem;margin:0 0 4px}
+p.sub{color:var(--mut);margin:0 0 20px;font-size:.9rem}
+.card{background:var(--card);border-radius:20px;padding:28px 16px;max-width:420px;margin:0 auto 16px}
+#hz{font-size:4.5rem;font-weight:700;line-height:1;font-variant-numeric:tabular-nums}
+#hz small{font-size:1.4rem;color:var(--mut);font-weight:400}
+#nota{font-size:1.8rem;margin-top:10px}
+#cents{color:var(--mut);margin-top:4px;font-variant-numeric:tabular-nums}
+.bar{height:10px;background:var(--bg);border-radius:5px;margin:18px 0 6px;overflow:hidden}
+#nivel{height:100%;width:0;background:var(--ac);transition:width .08s}
+button{font-size:1.1rem;padding:14px 28px;border:0;border-radius:14px;background:var(--ac);color:#fff;font-weight:600;cursor:pointer}
+#msg{color:var(--mut);font-size:.85rem;margin-top:14px;min-height:1.2em}
+</style>
+</head>
+<body>
+<h1>Afinador de batería</h1>
+<p class="sub">Etapa 1: medir la frecuencia de cada golpe</p>
+<div class="card">
+  <div id="hz">–<small> Hz</small></div>
+  <div id="nota">–</div>
+  <div id="cents"></div>
+  <div class="bar"><div id="nivel"></div></div>
+  <div style="color:var(--mut);font-size:.8rem">nivel de entrada</div>
+</div>
+<button id="btn">Activar micrófono</button>
+<div id="msg">Golpeá el parche a 2–3 cm del borde, cerca de un tornillo.</div>
+
+<script>
+// 1) Variables básicas
+var ctx, analyser, datos, activo = false;
+var ultimaFrec = 0;
+var NOMBRES = ["Do","Do#","Re","Re#","Mi","Fa","Fa#","Sol","Sol#","La","La#","Si"];
+
+// 2) Convierte una frecuencia en nota + desvío en cents
+function aNota(f){
+  var midi = 69 + 12 * Math.log2(f / 440);
+  var redondo = Math.round(midi);
+  var cents = Math.round((midi - redondo) * 100);
+  var nombre = NOMBRES[((redondo % 12) + 12) % 12] + (Math.floor(redondo / 12) - 1);
+  return {nombre: nombre, cents: cents};
+}
+
+// 3) Busca el pico más fuerte entre 60 y 500 Hz
+function buscarPico(){
+  analyser.getFloatFrequencyData(datos);
+  var hzPorBin = ctx.sampleRate / analyser.fftSize;
+  var ini = Math.floor(60 / hzPorBin);
+  var fin = Math.floor(500 / hzPorBin);
+  var mejor = ini;
+  for (var i = ini; i < fin; i++){
+    if (datos[i] > datos[mejor]) mejor = i;
+  }
+  // Interpolación parabólica: afina el resultado entre bins
+  var a = datos[mejor - 1], b = datos[mejor], c = datos[mejor + 1];
+  var desp = 0.5 * (a - c) / (a - 2 * b + c);
+  return {frec: (mejor + desp) * hzPorBin, db: b};
+}
+
+// 4) Se repite todo el tiempo mientras la app está activa
+function ciclo(){
+  if (!activo) return;
+  var p = buscarPico();
+  var nivel = Math.max(0, Math.min(100, (p.db + 100) * 1.4));
+  document.getElementById("nivel").style.width = nivel + "%";
+  if (p.db > -60){               // solo si el golpe es lo bastante fuerte
+    ultimaFrec = p.frec;
+    mostrar(p.frec);
+  }
+  requestAnimationFrame(ciclo);
+}
+
+function mostrar(f){
+  var n = aNota(f);
+  document.getElementById("hz").innerHTML = f.toFixed(1) + "<small> Hz</small>";
+  document.getElementById("nota").textContent = n.nombre;
+  document.getElementById("cents").textContent = (n.cents > 0 ? "+" : "") + n.cents + " cents";
+}
+
+// 5) Botón: pide permiso al micrófono y arranca
+document.getElementById("btn").onclick = async function(){
+  var msg = document.getElementById("msg");
+  try {
+    var stream = await navigator.mediaDevices.getUserMedia({
+      audio: {echoCancellation:false, noiseSuppression:false, autoGainControl:false}
+    });
+    ctx = new (window.AudioContext || window.webkitAudioContext)();
+    await ctx.resume();
+    var fuente = ctx.createMediaStreamSource(stream);
+    analyser = ctx.createAnalyser();
+    analyser.fftSize = 32768;          // más resolución = más precisión en graves
+    analyser.smoothingTimeConstant = 0.3;
+    datos = new Float32Array(analyser.frequencyBinCount);
+    fuente.connect(analyser);
+    activo = true;
+    this.style.display = "none";
+    msg.textContent = "Escuchando… golpeá el parche. El último valor queda en pantalla.";
+    ciclo();
+  } catch (e) {
+    msg.textContent = "No pude acceder al micrófono. Revisá el permiso en Safari (" + e.name + ").";
+  }
+};
+</script>
+</body>
+</html>
