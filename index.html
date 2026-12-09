@@ -56,8 +56,8 @@ function aNota(f){
 function buscarPico(){
   analyser.getFloatFrequencyData(datos);
   var hzPorBin = ctx.sampleRate / analyser.fftSize;
-  var ini = Math.floor(60 / hzPorBin);
-  var fin = Math.floor(500 / hzPorBin);
+  var ini = Math.floor(30 / hzPorBin);
+  var fin = Math.floor(400 / hzPorBin);
   var mejor = ini;
   for (var i = ini; i < fin; i++){
     if (datos[i] > datos[mejor]) mejor = i;
